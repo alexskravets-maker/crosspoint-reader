@@ -315,6 +315,12 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
       clampSelection();
       return true;
     case fui::QWERTY_KEY_ENTER:
+      if (inputType == InputType::Multiline && !longPress) {
+        delPressCount = 0;
+        hintVisible = false;
+        insertUtf8("\n");
+        return true;
+      }
       onComplete(text);
       return false;
     case fui::QWERTY_KEY_BACKSPACE:
@@ -355,6 +361,10 @@ bool KeyboardEntryActivity::clearAllOrAltOnSelected() {
     text.clear();
     cursorPos = 0;
     return true;
+  }
+  if (key->value == fui::QWERTY_KEY_ENTER && inputType == InputType::Multiline) {
+    onComplete(text);
+    return true;  // marks the hold handled so the release adds no line break
   }
   // Explicit alts and the letter case-flip, same as touch long-press.
   const char* alt = fui::keyboardAltOutputFor(currentLayout(), key->value);
@@ -403,7 +413,9 @@ bool KeyboardEntryActivity::rangeIsRtl(std::string& s, const int start, const in
 }
 
 int KeyboardEntryActivity::lineBreakEnd(std::string& s, const int start, const int maxWidth) const {
-  const int len = static_cast<int>(s.length());
+  const size_t lineBreak = s.find('\n', static_cast<size_t>(start));
+  const int len = lineBreak == std::string::npos ? static_cast<int>(s.length()) : static_cast<int>(lineBreak);
+  if (len == start) return start;
   if (measureRange(s, start, len) <= maxWidth) return len;
   int lo = start + 1;
   int hi = len - 1;
@@ -439,12 +451,13 @@ int KeyboardEntryActivity::firstVisibleLine(std::string& s, const int maxWidth, 
   while (true) {
     const int lineEndIdx = lineBreakEnd(s, lineStartIdx, maxWidth);
     const bool isLastLine = lineEndIdx == static_cast<int>(s.length());
+    const bool ownsEnd = isLastLine || endsAtBreak(s, lineEndIdx);
     if (cursorPos >= static_cast<size_t>(lineStartIdx) &&
-        (isLastLine ? cursorPos <= static_cast<size_t>(lineEndIdx) : cursorPos < static_cast<size_t>(lineEndIdx))) {
+        (ownsEnd ? cursorPos <= static_cast<size_t>(lineEndIdx) : cursorPos < static_cast<size_t>(lineEndIdx))) {
       cursorLine = lineIndex;
     }
     if (isLastLine) break;
-    lineStartIdx = lineEndIdx;
+    lineStartIdx = lineEndIdx + (endsAtBreak(s, lineEndIdx) ? 1 : 0);
     ++lineIndex;
   }
   return std::max(0, cursorLine - maxLines + 1);
@@ -491,7 +504,7 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
   while (true) {
     const int lineEndIdx = lineBreakEnd(displayText, lineStartIdx, maxLineWidth);
     if (lineIndex < firstLine) {
-      lineStartIdx = lineEndIdx;
+      lineStartIdx = lineEndIdx + (endsAtBreak(displayText, lineEndIdx) ? 1 : 0);
       ++lineIndex;
       continue;
     }
@@ -539,7 +552,7 @@ bool KeyboardEntryActivity::cursorPositionFromPoint(const int x, const int y, si
     }
 
     lineY += lineHeight;
-    lineStartIdx = lineEndIdx;
+    lineStartIdx = lineEndIdx + (endsAtBreak(displayText, lineEndIdx) ? 1 : 0);
     ++lineIndex;
   }
 }
@@ -746,7 +759,11 @@ void KeyboardEntryActivity::loop() {
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    onCancel();
+    if (inputType == InputType::Multiline) {
+      onComplete(text);
+    } else {
+      onCancel();
+    }
   }
 
   if (hintVisible && !cursorMode && millis() - hintShowTime > 4000) {
@@ -819,7 +836,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   while (true) {
     const int lineEndIdx = lineBreakEnd(displayText, lineStartIdx, maxLineWidth);
     if (lineIndex < firstLine) {
-      lineStartIdx = lineEndIdx;
+      lineStartIdx = lineEndIdx + (endsAtBreak(displayText, lineEndIdx) ? 1 : 0);
       ++lineIndex;
       continue;
     }
@@ -831,7 +848,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       const bool isLastLine = (lineEndIdx == static_cast<int>(displayText.length()));
       bool isCursorLine = false;
       if (!cursorDrawn && cursorPos >= lineStartIdx &&
-          (isLastLine ? cursorPos <= lineEndIdx : cursorPos < lineEndIdx)) {
+          (isLastLine || endsAtBreak(displayText, lineEndIdx) ? cursorPos <= lineEndIdx : cursorPos < lineEndIdx)) {
         std::string beforeCursor;
         if (isPassword && !passwordVisible && cursorMode) {
           beforeCursor = std::string(cursorPos - lineStartIdx, '*');
@@ -880,7 +897,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       }
 
       inputHeight += lineHeight;
-      lineStartIdx = lineEndIdx;
+      lineStartIdx = lineEndIdx + (endsAtBreak(displayText, lineEndIdx) ? 1 : 0);
       ++lineIndex;
     }
   }
@@ -954,7 +971,10 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   auto drawTip = [&](const char* tip, int y) { renderer.drawCenteredText(SMALL_FONT_ID, y, tip, true); };
 
   // Reserve the Clear Text row even when the entry is empty.
-  const int tipCount = cursorMode ? 1 : urlPanel ? 3 : symbols ? 2 : 3 + (inputType == InputType::Url ? 1 : 0);
+  const int tipCount = cursorMode ? 1
+                       : urlPanel ? 3
+                       : symbols  ? 2
+                                  : 3 + (inputType == InputType::Url || inputType == InputType::Multiline ? 1 : 0);
   const int tipsHeight = (tipCount + 1) * tipsLh;
   // Reserve cursor instructions even for an empty field; passwords need a second row.
   const int tipsTop = underlineBottom + (cursorMode ? (isPassword ? 2 : 1) * tipsLh : 0);
@@ -993,6 +1013,9 @@ void KeyboardEntryActivity::render(RenderLock&&) {
       if (inputType == InputType::Url) {
         drawTip(tr(STR_KB_HINT_URL_SNIPPETS), y);
         y += tipsLh;
+      } else if (inputType == InputType::Multiline) {
+        drawTip(tr(STR_KB_HINT_SAVE_MULTILINE), y);
+        y += tipsLh;
       }
       if (!text.empty()) {
         drawTip(tr(STR_KB_HINT_CLEAR_TEXT), y);
@@ -1018,7 +1041,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const fui::KeyboardLayout& layout = currentLayout();
   props.layout = &layout;
   props.keyAction = ACTION_KEY;  // one action id; loop() dispatches on key value
-  props.okLabel = tr(STR_OK_BUTTON);
+  props.okLabel = inputType == InputType::Multiline ? tr(STR_KEY_ENTER) : tr(STR_OK_BUTTON);
   // Match the label to the layer the mode key leads back from: the symbols
   // layer and the URL snippet panel both label it "abc" in the static tables.
   props.modeLabel =
@@ -1040,7 +1063,8 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   interactions.publish();
   interactionsReady = true;
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
+  const auto labels = mappedInput.mapLabels(inputType == InputType::Multiline ? tr(STR_SAVE) : tr(STR_BACK),
+                                            tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
   GUI.drawSideButtonHints(renderer, ">", "<");

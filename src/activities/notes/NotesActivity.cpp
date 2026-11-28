@@ -188,7 +188,7 @@ void NotesActivity::openEditor(const int index) {
 
   const std::string title = index > 0 ? fileName.substr(0, fileName.size() - 4) : std::string(tr(STR_NEW_NOTE));
   auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, title, std::move(text),
-                                                           MAX_NOTE_BYTES, InputType::Text);
+                                                           MAX_NOTE_BYTES, InputType::Multiline);
   if (!keyboard) {
     LOG_ERR("NOTES", "OOM: note editor");
     return;

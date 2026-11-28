@@ -10,7 +10,8 @@
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
 
-enum class InputType { Text, Password, Url };
+// Multiline: the OK key types a line break and Back saves the text.
+enum class InputType { Text, Password, Url, Multiline };
 
 // Text entry on the FreeInkUI keyboard component: the SDK layout tables and
 // keyboard() do the key rendering and hit-rect registration, InteractionBuffer
@@ -116,6 +117,9 @@ class KeyboardEntryActivity : public Activity {
   // Binary search over the monotonic prefix advance; always advances at least
   // one byte so an oversized glyph cannot stall the wrap loop.
   int lineBreakEnd(std::string& s, int start, int maxWidth) const;
+  // A line that ends at a line break owns the cursor slot before the break;
+  // the next line starts after it.
+  static bool endsAtBreak(const std::string& s, int end) { return end < static_cast<int>(s.size()) && s[end] == '\n'; }
   // Long text scrolls so the cursor line stays above the keyboard. Returns the
   // first wrapped line to draw and how many lines fit.
   int firstVisibleLine(std::string& s, int maxWidth, int inputStartY, int lineHeight, int& maxLines) const;
