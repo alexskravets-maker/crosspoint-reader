@@ -267,7 +267,7 @@ void NotesActivity::deleteSelectedNote() {
     LOG_ERR("NOTES", "Cannot delete note");
   }
   reload();
-  nav.selected = std::min(nav.selected, listCount() - 1);
+  nav.selected = std::min(nav.selected.load(), listCount() - 1);
   nav.follow(listCount());
   requestUpdate(true);
 }
