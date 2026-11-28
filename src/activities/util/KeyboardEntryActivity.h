@@ -116,6 +116,9 @@ class KeyboardEntryActivity : public Activity {
   // Binary search over the monotonic prefix advance; always advances at least
   // one byte so an oversized glyph cannot stall the wrap loop.
   int lineBreakEnd(std::string& s, int start, int maxWidth) const;
+  // Long text scrolls so the cursor line stays above the keyboard. Returns the
+  // first wrapped line to draw and how many lines fit.
+  int firstVisibleLine(std::string& s, int maxWidth, int inputStartY, int lineHeight, int& maxLines) const;
 
   const freeink::ui::KeyboardLayout& currentLayout() const;
   const freeink::ui::KeyboardKey* selectedKey() const;
